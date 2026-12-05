@@ -17,6 +17,7 @@ zsh
 btop
 libbluray
 libbluray-utils
+libappindicator-gtk3
 fdk-aac
 ffmpeg-libs
 ffmpegthumbnailer
