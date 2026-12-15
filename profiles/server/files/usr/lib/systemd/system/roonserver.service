@@ -1,0 +1,18 @@
+[Unit]
+Description=RoonServer
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+Environment=ROON_DATAROOT=/var/roon
+Environment=ROON_ID_DIR=/var/roon
+ExecStartPre=/usr/libexec/drelbsos/roonserver-install
+ExecStart=/var/opt/RoonServer/start.sh
+Restart=on-abort
+# First start downloads the server.
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target

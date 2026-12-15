@@ -11,15 +11,9 @@ REPOS_FILE="${SCRIPT_DIR}/../profiles/${PROFILE}/repos"
 
 rm -f /etc/profile.d/toolbox.sh && \
 mkdir -p /var/tmp && chmod 1777 /var/tmp && \
-sed -i 's/#UserspaceHID.*/UserspaceHID=true/' /etc/bluetooth/input.conf && \
 rm -f /usr/lib/systemd/system/service.d/50-keep-warm.conf && \
 mkdir -p "/etc/profile.d/" && \
-mkdir -p "/etc/xdg/autostart" && \
 sed -i 's/stage/check/g' /etc/rpm-ostreed.conf && \
-mkdir -p /etc/flatpak/remotes.d && \
-curl -Lo /etc/flatpak/remotes.d/flathub.flatpakrepo https://dl.flathub.org/repo/flathub.flatpakrepo && \
-systemctl enable input-remapper.service && \
-systemctl enable cups.service && \
 systemctl enable dev-hugepages1G.mount && \
 systemctl --global enable podman.socket && \
 systemctl --global enable systemd-tmpfiles-setup.service && \

@@ -1,0 +1,21 @@
+#!/usr/bin/bash
+# Roon Server updates itself in place under its install dir, so it cannot live
+# in the read-only image. Installs it into /var/opt on first start, then no-ops.
+
+set -euo pipefail
+
+INSTALL_DIR=/var/opt/RoonServer
+PACKAGE_URL=https://download.roonlabs.net/builds/RoonServer_linuxx64.tar.bz2
+
+[[ -x "${INSTALL_DIR}/start.sh" ]] && exit 0
+
+mkdir -p /var/opt
+TMP="$(mktemp -d /var/opt/.roonserver-install.XXXXXX)"
+trap 'rm -rf "${TMP}"' EXIT
+
+curl -fL --retry 5 -o "${TMP}/RoonServer.tar.bz2" "${PACKAGE_URL}"
+tar -xjf "${TMP}/RoonServer.tar.bz2" -C "${TMP}"
+mv "${TMP}/RoonServer" "${INSTALL_DIR}"
+
+# Files created here inherit /var's label; /var/opt maps to usr_t, which systemd can exec.
+restorecon -R /var/opt

@@ -1,16 +1,16 @@
 on:
   workflow_call:
     inputs:
-      profile:
-        description: 'Build profile (selects the drelbsos-<profile> OCI repo to diff)'
+      profiles:
+        description: 'Space-separated build profiles (select the drelbsos-<profile> OCI repos to diff)'
         type: string
         required: false
-        default: 'nvidia'
+        default: 'nvidia server'
   workflow_dispatch:
     inputs:
-      profile:
-        description: 'Build profile (selects the drelbsos-<profile> OCI repo to diff)'
-        default: 'nvidia'
+      profiles:
+        description: 'Space-separated build profiles (select the drelbsos-<profile> OCI repos to diff)'
+        default: 'nvidia server'
       handwritten:
         description: 'Small changelog about changes in this build:'
       target:
@@ -42,7 +42,7 @@ jobs:
             "${{ steps.get-target.outputs.target }}" \
             ./output.env ./changelog.md --workdir . \
             --handwritten "${{ github.event.inputs.handwritten }}" \
-            --profile "${{ inputs.profile || 'nvidia' }}" \
+            --profiles ${{ inputs.profiles }} \
             --owner "${{ github.repository_owner }}" \
             --image-name "${{ github.event.repository.name }}"
           source ./output.env

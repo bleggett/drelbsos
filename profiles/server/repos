@@ -1,0 +1,5 @@
+# COPR repos enabled for this profile (one per line; '#' comments and blank lines ignored).
+# Each is enabled via `dnf5 copr enable` and pinned to priority 98.
+# Only what the shared kernel's kmods need for their *-kmod-common packages.
+ublue-os/akmods
+rok/cdemu

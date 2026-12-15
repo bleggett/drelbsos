@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: 'Build profile (selects files under profiles/<profile>/)'
+        description: 'Build profile (selects files under profiles/<profile>/); empty builds all'
         type: string
-        default: 'nvidia'
+        default: ''
 env:
   IMAGE_DESC: "DrelbsOS"
   IMAGE_KEYWORDS: "bootc,fedora"
@@ -28,13 +28,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Shared by the matrix so every profile gets the same version tag, which the
+  # release is named after.
+  setup:
+    name: Resolve version and profiles
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      date: ${{ steps.date.outputs.date }}
+      date_tag: ${{ steps.date.outputs.date_tag }}
+      profiles: ${{ steps.profiles.outputs.profiles }}
+    steps:
+      - name: Get current date
+        id: date
+        run: |
+          # This generates a timestamp like what is defined on the ArtifactHub documentation
+          # E.G: 2022-02-08T15:38:15Z'
+          # https://artifacthub.io/docs/topics/repositories/container-images/
+          # https://linux.die.net/man/1/date
+          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          echo "date=$TIMESTAMP" >> $GITHUB_OUTPUT
+          # However, OCI *tags* do not like this format,so munge for that usage.
+          echo "date_tag=${TIMESTAMP//:/-}" >> $GITHUB_OUTPUT
+
+      - name: Resolve profiles
+        id: profiles
+        env:
+          PROFILES: ${{ inputs.profile && format('["{0}"]', inputs.profile) || '["nvidia","server"]' }}
+        run: echo "profiles=${PROFILES}" >> $GITHUB_OUTPUT
+
   push-ghcr:
     name: Build and push image
+    needs: [setup]
     runs-on: ubuntu-latest
     continue-on-error: false
-    outputs:
-      profile: ${{ steps.profile.outputs.profile }}
-      image_repo: ${{ steps.profile.outputs.image_repo }}
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJSON(needs.setup.outputs.profiles) }}
     permissions:
       contents: read
       packages: write
@@ -48,26 +79,12 @@ jobs:
       - name: Resolve build profile
         id: profile
         run: |
-          # Empty for non-dispatch triggers (push/schedule/PR); fall back to default.
-          PROFILE="${{ github.event.inputs.profile }}"
-          PROFILE="${PROFILE:-nvidia}"
+          PROFILE="${{ matrix.profile }}"
           # Each profile is published to its own OCI repo, IMAGE_NAME-profile.
           IMAGE_REPO="${{ env.IMAGE_NAME }}-${PROFILE}"
           echo "profile=${PROFILE}" >> $GITHUB_OUTPUT
           echo "image_repo=${IMAGE_REPO}" >> $GITHUB_OUTPUT
           echo "Building profile ${PROFILE} -> ${{ env.IMAGE_REGISTRY }}/${IMAGE_REPO}"
-
-      - name: Get current date
-        id: date
-        run: |
-          # This generates a timestamp like what is defined on the ArtifactHub documentation
-          # E.G: 2022-02-08T15:38:15Z'
-          # https://artifacthub.io/docs/topics/repositories/container-images/
-          # https://linux.die.net/man/1/date
-          TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          echo "date=$TIMESTAMP" >> $GITHUB_OUTPUT
-          # However, OCI *tags* do not like this format,so munge for that usage.
-          echo "date_tag=${TIMESTAMP//:/-}" >> $GITHUB_OUTPUT
 
       # Checkout push-to-registry action GitHub repository
       - name: Checkout Push to Registry action
@@ -80,7 +97,7 @@ jobs:
         run: |
           # Generate the primary version key that will be stored on os-release,
           # shown on the bootloader, and used for the image tag.
-          VERSION="${FEDORA_MAJOR_VERSION}.${{ steps.date.outputs.date_tag }}"
+          VERSION="${FEDORA_MAJOR_VERSION}.${{ needs.setup.outputs.date_tag }}"
 
           echo "tag=${VERSION}" >> $GITHUB_OUTPUT
 
@@ -183,7 +200,7 @@ jobs:
 
           LABELS=(
             "io.artifacthub.package.readme-url=https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/${{ github.sha }}/README.md"
-            "org.opencontainers.image.created=${{ steps.date.outputs.date }}"
+            "org.opencontainers.image.created=${{ needs.setup.outputs.date }}"
             "org.opencontainers.image.description=${{ env.IMAGE_DESC }}"
             "org.opencontainers.image.documentation=https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}/${{ github.sha }}/README.md"
             "org.opencontainers.image.licenses=Apache-2.0"
@@ -314,11 +331,11 @@ jobs:
 
   generate_release:
     name: Generate Release
-    needs: [push-ghcr]
+    needs: [setup, push-ghcr]
     if: github.event_name != 'pull_request'
     secrets: inherit
     permissions:
       contents: write  # Required for creating releases
     uses: ./.github/workflows/generate-release.yml
     with:
-      profile: ${{ needs.push-ghcr.outputs.profile }}
+      profiles: ${{ join(fromJSON(needs.setup.outputs.profiles), ' ') }}

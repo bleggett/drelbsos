@@ -12,8 +12,8 @@ from collections import defaultdict
 OWNER = "bleggett"
 IMAGE_NAME = "drelbsos"
 # Each build profile publishes to its own OCI repo, <image_name>-<profile>. Set
-# from --profile in main() before any get_images()/get_manifests() call.
-PROFILE = "nvidia"
+# from --profiles in main() before any get_images()/get_manifests() call.
+PROFILES = ["nvidia", "server"]
 
 # Package manifest written by the Run Rechunker step of build.yml: a JSON
 # object of package name -> "version-release".
@@ -30,10 +30,7 @@ PATTERN_REMOVE = "\n| ❌ | {name} | {version} | |"
 PATTERN_PKGREL_CHANGED = "{prev} ➡️ {new}"
 PATTERN_PKGREL = "{version}"
 COMMON_PAT = "### All Images\n| | Name | Previous | New |\n| --- | --- | --- | --- |{changes}\n\n"
-OTHER_NAMES = {
-    "gnome": "### Gnome Images\n| | Name | Previous | New |\n| --- | --- | --- | --- |{changes}\n\n",
-    "nvidia": "### Nvidia Images\n| | Name | Previous | New |\n| --- | --- | --- | --- |{changes}\n\n",
-}
+OTHER_PAT = "### {name} Images\n| | Name | Previous | New |\n| --- | --- | --- | --- |{changes}\n\n"
 
 COMMITS_FORMAT = "### Commits\n| Hash | Subject |\n| --- | --- |{commits}\n\n"
 COMMIT_FORMAT = "\n| **[{short}](https://github.com/{owner}/{image}/commit/{hash})** | {subject} |"
@@ -42,7 +39,7 @@ CHANGELOG_TITLE = "{tag}: {pretty}"
 CHANGELOG_FORMAT = """\
 {handwritten}
 
-From previous `{target}` version `{prev}` there have been the following changes. **One package per new version shown.**
+From previous `{target}` version {prev} there have been the following changes. **One package per new version shown.**
 
 ### Major packages
 | Name | Version |
@@ -61,7 +58,7 @@ sudo bootc upgrade
 ### How to switch
 For bootc users, type the following to switch to this version:
 ```bash
-sudo bootc switch ghcr.io/{owner}/{image}-{profile}:{curr}
+{switch}
 ```
 """
 HANDWRITTEN_PLACEHOLDER = """\
@@ -78,17 +75,16 @@ BLACKLIST_VERSIONS = [
 
 
 def get_images():
-    # base carries the profile so the per-profile "others" grouping (e.g. nvidia)
-    # still selects when the profile name contains that keyword.
-    yield f"{IMAGE_NAME}-{PROFILE}", PROFILE, "", ""
+    for profile in PROFILES:
+        yield f"{IMAGE_NAME}-{profile}", profile
 
 
-def get_manifests(target: str):
+def get_manifests(targets: dict[str, str]):
+    """Fetch manifests for a mapping of image name -> tag."""
     out = {}
-    imgs = list(get_images())
-    for j, (img, _, _, _) in enumerate(imgs):
+    for j, (img, target) in enumerate(targets.items()):
         output = None
-        print(f"Getting {img}:{target} manifest ({j+1}/{len(imgs)}).")
+        print(f"Getting {img}:{target} manifest ({j+1}/{len(targets)}).")
         for i in range(RETRIES):
             try:
                 output = subprocess.run(
@@ -109,16 +105,14 @@ def get_manifests(target: str):
     return out
 
 
-def get_tags(target: str, manifests: dict[str, Any]):
+def get_tags(manifest: dict[str, Any]):
     """Get the current and previous tags to compare.
 
     Finds all stable version tags and returns the two most recent ones.
     """
     tags = []
 
-    # Get all stable tags from the first manifest
-    first = next(iter(manifests.values()))
-    for tag in first["RepoTags"]:
+    for tag in manifest["RepoTags"]:
         # Skip old YYYYMMDD format tags (e.g., 43.20260117)
         if re.match(r'^\d+\.\d{8}$', tag):
             continue
@@ -149,67 +143,31 @@ def get_packages(manifests: dict[str, Any]):
     return packages
 
 
-def get_package_groups(prev: dict[str, Any], manifests: dict[str, Any]):
-    common = set()
-    others = {k: set() for k in OTHER_NAMES.keys()}
-
-    npkg = get_packages(manifests)
-    ppkg = get_packages(prev)
-
-    keys = set(npkg.keys()) | set(ppkg.keys())
-    pkg = defaultdict(set)
-    for k in keys:
-        pkg[k] = set(npkg.get(k, {})) | set(ppkg.get(k, {}))
-
-    # Find common packages
-    first = True
-    for img, base, de, image_flavor in get_images():
-        if img not in pkg:
-            continue
-
-        if first:
-            for p in pkg[img]:
-                common.add(p)
-        else:
-            for c in common.copy():
-                if c not in pkg[img]:
-                    common.remove(c)
-
-        first = False
-
-    # Find other packages
-    for t, other in others.items():
-        first = True
-        for img, base, de, image_flavor in get_images():
-            if img not in pkg:
-                continue
-
-            if t == "nvidia" and "nvidia" not in base:
-                continue
-            if t == "gnome" and de != "gnome":
-                continue
-
-            if first:
-                for p in pkg[img]:
-                    if p not in common:
-                        other.add(p)
-            else:
-                for c in other.copy():
-                    if c not in pkg[img]:
-                        other.remove(c)
-
-            first = False
-
-    return sorted(common), {k: sorted(v) for k, v in others.items()}
-
-
 def get_versions(manifests: dict[str, Any]):
-    versions = {}
-    pkgs = get_packages(manifests)
-    for img_pkgs in pkgs.values():
-        for pkg, v in img_pkgs.items():
-            versions[pkg] = re.sub(FEDORA_PATTERN, "", v)
-    return versions
+    return {
+        img: {pkg: re.sub(FEDORA_PATTERN, "", v) for pkg, v in pkgs.items()}
+        for img, pkgs in get_packages(manifests).items()
+    }
+
+
+def get_package_groups(prev: dict[str, Any], curr: dict[str, Any]):
+    """Split changed packages into those that changed identically in every image
+    and the remainder per image. Takes get_versions() output."""
+    diffs = {}
+    for img, versions in curr.items():
+        old = prev.get(img, {})
+        diffs[img] = {
+            (pkg, old.get(pkg), versions.get(pkg))
+            for pkg in set(old) | set(versions)
+            if old.get(pkg) != versions.get(pkg)
+        }
+
+    # With a single image there is nothing to share, so it all belongs to that image.
+    common = set.intersection(*diffs.values()) if len(diffs) > 1 else set()
+
+    return sorted(c[0] for c in common), {
+        img: sorted(c[0] for c in diff - common) for img, diff in diffs.items()
+    }
 
 
 def calculate_changes(pkgs: list[str], prev: dict[str, str], curr: dict[str, str]):
@@ -300,14 +258,18 @@ def generate_changelog(
     target: str,
     pretty: str | None,
     workdir: str,
+    tags: dict[str, tuple[str, str]],
     prev_manifests,
     manifests,
 ):
-    common, others = get_package_groups(prev_manifests, manifests)
     versions = get_versions(manifests)
     prev_versions = get_versions(prev_manifests)
+    common, others = get_package_groups(prev_versions, versions)
 
-    prev, curr = get_tags(target, manifests)
+    curr = max(c for _, c in tags.values())
+    # Images can differ here: a dispatch may build only one, and a new one has
+    # no predecessor.
+    prevs = sorted({p for p, c in tags.values() if p != c}) or [curr]
 
     if not pretty:
         # Generate pretty version since we dont have it
@@ -335,33 +297,47 @@ def generate_changelog(
     changelog = (
         changelog.replace("{handwritten}", handwritten if handwritten else HANDWRITTEN_PLACEHOLDER)
         .replace("{target}", target)
-        .replace("{prev}", prev)
+        .replace("{prev}", ", ".join(f"`{p}`" for p in prevs))
         .replace("{curr}", curr)
-        .replace("{owner}", OWNER)
-        .replace("{image}", IMAGE_NAME)
-        .replace("{profile}", PROFILE)
+        .replace(
+            "{switch}",
+            "\n".join(
+                f"sudo bootc switch ghcr.io/{OWNER}/{img}:{c}"
+                for img, (_, c) in tags.items()
+            ),
+        )
     )
 
-    for pkg, v in versions.items():
-        if pkg not in prev_versions or prev_versions[pkg] == v:
-            changelog = changelog.replace(
-                "{pkgrel:" + pkg + "}", PATTERN_PKGREL.format(version=v)
-            )
-        else:
-            changelog = changelog.replace(
-                "{pkgrel:" + pkg + "}",
-                PATTERN_PKGREL_CHANGED.format(prev=prev_versions[pkg], new=v),
-            )
+    for img, pkgs in versions.items():
+        old = prev_versions.get(img, {})
+        for pkg, v in pkgs.items():
+            if pkg not in old or old[pkg] == v:
+                changelog = changelog.replace(
+                    "{pkgrel:" + pkg + "}", PATTERN_PKGREL.format(version=v)
+                )
+            else:
+                changelog = changelog.replace(
+                    "{pkgrel:" + pkg + "}",
+                    PATTERN_PKGREL_CHANGED.format(prev=old[pkg], new=v),
+                )
+
+    # Drop major-package rows for packages none of the images ship.
+    changelog = re.sub(r"^.*\{pkgrel:[^}]*\}.*\n", "", changelog, flags=re.MULTILINE)
 
     changes = ""
     changes += get_commits(prev_manifests, manifests, workdir)
-    common = calculate_changes(common, prev_versions, versions)
     if common:
-        changes += COMMON_PAT.format(changes=common)
-    for k, v in others.items():
-        chg = calculate_changes(v, prev_versions, versions)
+        # Identical in every image, so any one of them has the versions.
+        img = next(iter(versions))
+        chg = calculate_changes(common, prev_versions.get(img, {}), versions[img])
         if chg:
-            changes += OTHER_NAMES[k].format(changes=chg)
+            changes += COMMON_PAT.format(changes=chg)
+    for img, profile in get_images():
+        if img not in versions:
+            continue
+        chg = calculate_changes(others[img], prev_versions.get(img, {}), versions[img])
+        if chg:
+            changes += OTHER_PAT.format(name=profile.capitalize(), changes=chg)
 
     changelog = changelog.replace("{changes}", changes)
 
@@ -371,7 +347,7 @@ def generate_changelog(
 def main():
     import argparse
 
-    global PROFILE, OWNER, IMAGE_NAME
+    global PROFILES, OWNER, IMAGE_NAME
 
     parser = argparse.ArgumentParser()
     parser.add_argument("target", help="Target branch or tag (e.g., main)")
@@ -380,7 +356,7 @@ def main():
     parser.add_argument("--pretty", help="Subject for the changelog")
     parser.add_argument("--workdir", help="Git directory for commits")
     parser.add_argument("--handwritten", help="Handwritten changelog")
-    parser.add_argument("--profile", default="nvidia", help="Build profile (<image_name>-<profile> OCI repo)")
+    parser.add_argument("--profiles", nargs="+", default=PROFILES, help="Build profiles (<image_name>-<profile> OCI repos)")
     parser.add_argument(
         "--owner",
         default=os.environ.get("GITHUB_REPOSITORY_OWNER", OWNER),
@@ -393,8 +369,7 @@ def main():
     )
     args = parser.parse_args()
 
-    if args.profile:
-        PROFILE = args.profile
+    PROFILES = args.profiles
     if args.owner:
         OWNER = args.owner
     if args.image_name:
@@ -403,16 +378,16 @@ def main():
     # Remove refs/tags, refs/heads, refs/remotes prefixes
     target = args.target.split('/')[-1]
 
-    # Get manifests for the most recent image
-    manifests = get_manifests(target)
+    # Get manifests for the most recent images
+    manifests = get_manifests({img: target for img, _ in get_images()})
 
-    # Find the two most recent stable version tags
-    prev, curr = get_tags(target, manifests)
-    print(f"Previous tag: {prev}")
-    print(f"Current tag: {curr}")
+    # Find the two most recent stable version tags of each image
+    tags = {img: get_tags(manifest) for img, manifest in manifests.items()}
+    for img, (prev, curr) in tags.items():
+        print(f"{img}: previous tag {prev}, current tag {curr}")
 
-    # Get manifests for the previous version
-    prev_manifests = get_manifests(prev)
+    # Get manifests for the previous versions
+    prev_manifests = get_manifests({img: prev for img, (prev, _) in tags.items()})
 
     # Generate changelog comparing previous to current
     title, changelog = generate_changelog(
@@ -420,9 +395,12 @@ def main():
         target,
         args.pretty,
         args.workdir,
+        tags,
         prev_manifests,
         manifests,
     )
+
+    curr = max(c for _, c in tags.values())
 
     print(f"Changelog:\n# {title}\n{changelog}")
     print(f"\nOutput:\nTITLE=\"{title}\"\nTAG={curr}")

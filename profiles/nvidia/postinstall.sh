@@ -107,3 +107,11 @@ repos=$(dnf5 repo list --all | awk '/negativo17/ {print $1".enabled=0"}')
 # Fix sway.desktop not launching for nvidia:
 sed -i 's/Exec=sway$/Exec=sway --unsupported-gpu/' /usr/share/wayland-sessions/sway.desktop
 curl -Lo /etc/dxvk-example.conf https://raw.githubusercontent.com/doitsujin/dxvk/master/dxvk.conf
+
+# Desktop-only system setup; services and config files from this profile's packages.
+sed -i 's/#UserspaceHID.*/UserspaceHID=true/' /etc/bluetooth/input.conf
+mkdir -p "/etc/xdg/autostart"
+mkdir -p /etc/flatpak/remotes.d
+curl -Lo /etc/flatpak/remotes.d/flathub.flatpakrepo https://dl.flathub.org/repo/flathub.flatpakrepo
+systemctl enable input-remapper.service
+systemctl enable cups.service

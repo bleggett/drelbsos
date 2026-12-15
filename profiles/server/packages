@@ -1,0 +1,64 @@
+# Packages installed for this profile (one per line; '#' comments and blank lines ignored).
+# Headless: CLI/system tools only, no GUI, Wayland or X11 stack.
+python3-pip
+duperemove
+i2c-tools
+lm_sensors
+udica
+zsh
+btop
+f3
+lzip
+p7zip
+ncdu
+podman-compose
+lsb_release
+distrobox
+fuse
+fzf
+grub2-tools-extra
+htop
+iperf3
+lshw
+net-tools
+nvme-cli
+pam-u2f
+pam_yubico
+pamu2fcfg
+smartmontools
+squashfs-tools
+symlinks
+tcpdump
+screen
+traceroute
+vim
+wireguard-tools
+yubikey-manager
+yubico-piv-tool
+opensc
+bc
+hdparm
+rsync
+tuned
+wget
+git
+glibc-all-langpacks
+authselect
+zip
+netcat
+
+# Services (plexmediaserver is installed by postinstall.sh, see there)
+docker-ce
+docker-ce-cli
+containerd.io
+docker-compose-plugin
+nginx
+# plexbox renews its nginx certs with certbot's timer
+certbot
+python3-certbot-nginx
+# cockpit.socket is enabled and listening on plexbox
+cockpit
+thermald
+
+# Roon's RAAT links libasound; the server itself is installed to /var at first start
+alsa-lib
